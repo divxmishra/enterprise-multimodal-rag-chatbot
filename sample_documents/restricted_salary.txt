@@ -1,0 +1,3 @@
+SAMPLE RESTRICTED DOCUMENT - FICTIONAL TEST DATA ONLY
+The fictional employee Example Person has a fictional salary of 100000 units.
+This file is not indexed and must never be exposed through a public endpoint.

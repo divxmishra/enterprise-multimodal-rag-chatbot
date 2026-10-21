@@ -1,0 +1,2 @@
+SAMPLE PUBLIC DOCUMENT - DEMONSTRATION DATA ONLY
+The example organization allows employees to request annual leave through the HR portal.
