@@ -13,7 +13,7 @@ Evidence must be a real command or test result. See `docs/PROJECT_AUDIT.md` for 
 | 5. Advanced RAG | Semantic + keyword search, RRF, CrossEncoder, Gemini Flash, citations, history | **Not started** | None | Everything; Gemini key from the user | Phase 4 | Stubs only |
 | 6. Security and guardrails | Permission-aware retrieval, malware scan, sensitive data, prompt injection, audit log | **Partial**: audit log for auth and admin events exists | Audit tests in Phase 2 suite | Everything document-related | Phases 2 to 5 | `audit_logs` table |
 | 7. Frontend and testing | Dashboards, chat UI, documents UI, admin UI, tests, RAG eval | **Partial**: login, sign-up, Explore, basic dashboard with users and departments | Pages and assets return 200; not tested in a browser | Chat, documents, full admin UI | Phases 2 to 6 | `frontend/` |
-| 8. Render deployment | Web service, worker, Postgres, Key Value, storage, HTTPS, backups, monitoring | **Not started**, blocked on a hosting and budget decision | None | `render.yaml`, cost estimate and approval, provisioning | Phase 2 | See "Decisions" |
+| 8. Render deployment | Web service, worker, Postgres, Key Value, storage, HTTPS, backups, monitoring | **Partial**: `render.yaml` and `docs/DEPLOYMENT.md` ready; production container tested locally; waiting for the owner to apply the Blueprint | Local production simulation (see below) | Owner applies the Blueprint; live verification; S3 storage (Phase 3) | Phase 2 | `render.yaml` |
 
 ## Phase 2 details (2026-12-23)
 
@@ -46,11 +46,11 @@ Demo (Explore) users are additionally denied every write permission.
 
 ## Decisions (2026-12-23, from the user)
 1. **Open sign-up** plus an **Explore** button for a read-only demo. Implemented.
-2. **Hosting:** the user asked for Streamlit, which conflicts with the spec and cannot run this architecture (FastAPI + Postgres + workers). **Awaiting a decision.**
+2. **Hosting: free Render, with Gemini doing the AI work** (decided after Streamlit was ruled out). See `docs/DEPLOYMENT.md` and CLAUDE.md §25 for the resulting deviations (no local models, no separate worker, no backups, 30-day database).
 3. **Document storage:** S3-compatible object storage.
 4. **Malware scanning:** file-type and signature checks only (no ClamAV). The UI and docs must not call this a virus scan.
 5. **Gemini key:** the user will provide it when Phase 5 needs it (via env or the Render dashboard, not chat).
 6. Commits and pushes to `main` are approved.
 
 ## Next step
-Phase 3 (document processing) can start locally. The first Render deployment waits on decision 2.
+First deployment milestone: the owner applies the Render Blueprint, then live checks (health, pgvector, demo, sign-up, Super Admin). Phase 3 (document processing) follows.

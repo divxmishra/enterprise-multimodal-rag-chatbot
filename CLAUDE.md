@@ -1236,3 +1236,18 @@ Continue implementation through all eight phases.
 **FINAL OBJECTIVE: A COMPLETE, SECURE, TESTED, MULTIMODAL ENTERPRISE RAG CHATBOT, DEPLOYED AND OPERATIONAL ON RENDER.**
 
 # END OF MASTER SPECIFICATION
+
+---
+
+# 25. APPROVED DEVIATIONS (decided by the project owner, 2026-12-23)
+
+These override the sections above. Details: `docs/DEPLOYMENT.md`, `docs/PROJECT_PROGRESS.md`.
+
+1. **Hosting: Render free tier only** (no paid services). Web service 512 MB, sleeps when idle; free Postgres expires after 30 days.
+2. **Gemini replaces local models**: embeddings, OCR, speech-to-text and (if needed) reranking go through the Gemini API, because all-MiniLM-L6-v2, CrossEncoder, Tesseract and Faster-Whisper do not fit in 512 MB. Embedding dimension follows the chosen Gemini model, not 384.
+3. **No separate RQ worker**: Render has no free background workers. Background jobs run inside the web service, queued durably in Postgres.
+4. **Open sign-up** creates a new organization (the user becomes Org Admin), plus a public read-only **Explore** demo account.
+5. **Document storage: S3-compatible object storage.**
+6. **Malware scanning: file-type and signature checks only** (no ClamAV). Never present it as a virus scan.
+7. **Gemini free tier may use inputs to improve Google products**: the UI and docs must warn against uploading real confidential data.
+8. Commits and pushes to `main` are pre-approved.

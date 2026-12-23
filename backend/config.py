@@ -46,6 +46,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("UPLOAD_MAX_SIZE_MB", "MAX_UPLOAD_SIZE_MB"),
     )
 
+    # Set automatically by Render, e.g. https://my-app.onrender.com
+    RENDER_EXTERNAL_URL: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     @property
@@ -54,7 +57,10 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        if self.RENDER_EXTERNAL_URL:
+            origins.append(self.RENDER_EXTERNAL_URL.rstrip("/"))
+        return origins
 
 
 @lru_cache

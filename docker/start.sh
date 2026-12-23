@@ -4,6 +4,11 @@ set -e
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   alembic upgrade head
 fi
+# Optional first-run bootstrap: create/promote the Super Admin from dashboard env vars.
+# Idempotent; never resets an existing password. Remove SUPERADMIN_PASSWORD afterwards.
+if [ -n "${SUPERADMIN_EMAIL:-}" ] && [ -n "${SUPERADMIN_PASSWORD:-}" ]; then
+  python -m scripts.create_admin || echo "Super admin bootstrap failed; see the error above."
+fi
 exec uvicorn backend.main:app \
   --host 0.0.0.0 \
   --port "${PORT:-8000}" \

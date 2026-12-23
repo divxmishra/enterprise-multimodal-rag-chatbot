@@ -141,6 +141,8 @@ async def login_user(data: UserLogin, request: Request, response: Response, db: 
     ip = client_ip(request)
     limiter.hit(f"login:{ip}:{email}", settings.LOGIN_RATE_LIMIT_PER_MINUTE, 60)
     limiter.hit(f"login-ip:{ip}", settings.LOGIN_RATE_LIMIT_PER_MINUTE * 6, 60)
+    # Per-account cap that holds even if an attacker rotates (or spoofs) IP addresses.
+    limiter.hit(f"login-email:{email}", settings.LOGIN_RATE_LIMIT_PER_MINUTE * 4, 900)
 
     user = (await db.execute(select(User).where(User.email == email))).unique().scalar_one_or_none()
 
