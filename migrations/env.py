@@ -6,9 +6,8 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
-from backend.config import settings
-from backend.database import Base
-from backend.models.user import User  # noqa: F401
+import backend.models  # noqa: F401  (registers every table on Base.metadata)
+from backend.database import DATABASE_URL, Base
 
 
 config = context.config
@@ -17,7 +16,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Database URL from application settings
-config.set_main_option("sqlalchemy.url", str(settings.DATABASE_URL))
+# ConfigParser treats % as interpolation, so escape it (URL-encoded passwords contain %).
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 # Tell Alembic about our SQLAlchemy models
 target_metadata = Base.metadata

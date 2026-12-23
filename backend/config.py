@@ -1,23 +1,65 @@
 from functools import lru_cache
+
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
     APP_NAME: str = "Enterprise Multimodal RAG Chatbot"
-    APP_ENV: str = "development"
+    APP_ENV: str = "development"  # development | test | production
     DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"
+
     DATABASE_URL: str
-    ALLOWED_ORIGINS: str = "http://localhost:8000"
+
+    # Spec names first; the old names are still accepted so existing .env files keep working.
+    CORS_ORIGINS: str = Field(
+        default="http://localhost:8000",
+        validation_alias=AliasChoices("CORS_ORIGINS", "ALLOWED_ORIGINS"),
+    )
+
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
+        default=15,
+        validation_alias=AliasChoices("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "ACCESS_TOKEN_EXPIRE_MINUTES"),
+    )
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = Field(
+        default=7,
+        validation_alias=AliasChoices("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "REFRESH_TOKEN_EXPIRE_DAYS"),
+    )
+
+    # Rate limiting (in-process; fine for a single web instance)
+    RATE_LIMIT_ENABLED: bool = True
+    LOGIN_RATE_LIMIT_PER_MINUTE: int = 5
+    REGISTER_RATE_LIMIT_PER_HOUR: int = 10
+    DEMO_RATE_LIMIT_PER_MINUTE: int = 10
+
+    # Public "Explore" demo account
+    DEMO_ENABLED: bool = True
+
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = ""
-    MAX_UPLOAD_SIZE_MB: int = 25
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    UPLOAD_MAX_SIZE_MB: int = Field(
+        default=25,
+        validation_alias=AliasChoices("UPLOAD_MAX_SIZE_MB", "MAX_UPLOAD_SIZE_MB"),
+    )
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.lower() == "production"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
 
 @lru_cache
-def get_settings():
+def get_settings() -> Settings:
     return Settings()
+
 
 settings = get_settings()

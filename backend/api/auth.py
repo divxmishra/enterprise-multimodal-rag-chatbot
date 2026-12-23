@@ -1,146 +1,243 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import re
+import secrets
+import uuid
+from datetime import datetime, timezone
+
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import settings
 from backend.database import get_db
-from backend.models.user import User, UserRole
-from backend.schemas.auth import UserRegister, UserResponse
-from backend.utils.security import hash_password
-from backend.schemas.auth import UserLogin, TokenResponse
-
-from backend.utils.security import (
-    verify_password,
-    create_access_token,
-    create_refresh_token,
+from backend.dependencies import get_current_user
+from backend.models.organization import Organization
+from backend.models.user import User
+from backend.schemas.auth import TokenResponse, UserLogin, UserRegister, UserResponse
+from backend.services.audit_service import record_event
+from backend.services.authentication import (
+    IssuedTokens,
+    create_session,
+    revoke_session,
+    revoke_user_sessions,
+    rotate_session,
+    session_id_from_refresh,
 )
+from backend.services.authorization import RoleName, load_roles
+from backend.utils.rate_limit import client_ip, limiter
+from backend.utils.security import burn_password_check, decode_token, hash_password, verify_password
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+REFRESH_COOKIE = "refresh_token"
+REFRESH_COOKIE_PATH = "/api/auth"
 
 
-router = APIRouter(
-    prefix="/api/auth",
-    tags=["Authentication"]
-)
+# ---------- helpers ----------
+
+def _set_refresh_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        REFRESH_COOKIE,
+        token,
+        max_age=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="strict",
+    )
 
 
-@router.post(
-    "/register",
-    response_model=UserResponse,
-    status_code=status.HTTP_201_CREATED
-)
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        REFRESH_COOKIE, path=REFRESH_COOKIE_PATH, httponly=True, secure=settings.is_production, samesite="strict"
+    )
+
+
+def _check_origin(request: Request) -> None:
+    """CSRF defence for cookie-authenticated endpoints, on top of SameSite=Strict."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    own_origin = f"{request.url.scheme}://{request.url.netloc}"
+    if origin.rstrip("/") not in set(settings.cors_origin_list) | {own_origin}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin not allowed")
+
+
+def _token_response(response: Response, user: User, tokens: IssuedTokens) -> TokenResponse:
+    _set_refresh_cookie(response, tokens.refresh_token)
+    response.headers["Cache-Control"] = "no-store"
+    return TokenResponse(
+        access_token=tokens.access_token,
+        expires_in=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        user=UserResponse.from_user(user),
+    )
+
+
+def _slugify(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "org"
+    return f"{base}-{secrets.token_hex(3)}"
+
+
+def _normalize_email(email: str) -> str:
+    return str(email).strip().lower()
+
+
+async def _reload_user(db: AsyncSession, user_id) -> User:
+    # Fresh load so organization, department and roles are populated for the response.
+    return await db.get(User, user_id, populate_existing=True)
+
+
+# ---------- endpoints ----------
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
-    user_data: UserRegister,
-    db: AsyncSession = Depends(get_db)
+    data: UserRegister, request: Request, response: Response, db: AsyncSession = Depends(get_db)
 ):
+    """Open sign-up: creates a new organization with the new user as its Org Admin."""
+    limiter.hit(f"register:{client_ip(request)}", settings.REGISTER_RATE_LIMIT_PER_HOUR, 3600)
 
-    # Step 1: Normalize email
-    email = str(user_data.email).lower()
+    email = _normalize_email(data.email)
+    if (await db.execute(select(User.id).where(User.email == email))).scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
-    # Step 2: Check whether email already exists
-    result = await db.execute(
-        select(User).where(User.email == email)
-    )
+    name = data.name.strip()
+    org_name = (data.organization_name or f"{name}'s Organization").strip()
+    org = Organization(name=org_name, slug=_slugify(org_name))
+    db.add(org)
+    await db.flush()
 
-    existing_user = result.scalar_one_or_none()
-
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered"
-        )
-
-    # Step 3: Hash the password
-    hashed_password = hash_password(user_data.password)
-
-    # Step 4: Create a new user
-    new_user = User(
-        name=user_data.name,
+    user = User(
+        organization_id=org.id,
+        name=name,
         email=email,
-        hashed_password=hashed_password,
-        designation=user_data.designation,
-        role=UserRole.USER,
+        hashed_password=hash_password(data.password),
+        designation=data.designation.strip(),
         is_active=True,
-        is_verified=False
+        is_verified=False,
+        last_login_at=datetime.now(timezone.utc),
     )
-
-    # Step 5: Save user in PostgreSQL
-    db.add(new_user)
-
+    user.roles = await load_roles(db, [RoleName.ORG_ADMIN])
+    db.add(user)
     try:
-        await db.commit()
-        await db.refresh(new_user)
-
+        await db.flush()
     except IntegrityError:
         await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered"
+    record_event(db, "organization.created", request=request, actor_user_id=user.id,
+                 organization_id=org.id, target_type="organization", target_id=org.id)
+    record_event(db, "user.registered", request=request, actor_user_id=user.id,
+                 organization_id=org.id, target_type="user", target_id=user.id)
+    tokens = await create_session(db, user, request)
+    await db.commit()
+    return _token_response(response, await _reload_user(db, user.id), tokens)
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login_user(data: UserLogin, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    email = _normalize_email(data.email)
+    ip = client_ip(request)
+    limiter.hit(f"login:{ip}:{email}", settings.LOGIN_RATE_LIMIT_PER_MINUTE, 60)
+    limiter.hit(f"login-ip:{ip}", settings.LOGIN_RATE_LIMIT_PER_MINUTE * 6, 60)
+
+    user = (await db.execute(select(User).where(User.email == email))).unique().scalar_one_or_none()
+
+    if user is None or user.is_demo:
+        burn_password_check(data.password)
+        valid = False
+    else:
+        valid = verify_password(data.password, user.hashed_password)
+
+    if not valid:
+        record_event(
+            db, "login.failed", request=request,
+            actor_user_id=user.id if user else None,
+            organization_id=user.organization_id if user else None,
+            details={"email": email},
         )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-    # Step 6: Return safe user information
-    return UserResponse(
-        id=new_user.id,
-        name=new_user.name,
-        email=new_user.email,
-        designation=new_user.designation,
-        role=new_user.role.value,
-        is_active=new_user.is_active,
-        is_verified=new_user.is_verified,
-        created_at=new_user.created_at
-    )
-# ==========================================
-# USER LOGIN API
-# ==========================================
+    if not user.is_active or not user.organization.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive")
 
-@router.post(
-    "/login",
-    response_model=TokenResponse,
-    status_code=status.HTTP_200_OK
-)
-async def login_user(
-    user_data: UserLogin,
-    db: AsyncSession = Depends(get_db)
+    user.last_login_at = datetime.now(timezone.utc)
+    tokens = await create_session(db, user, request)
+    record_event(db, "login.success", request=request, actor_user_id=user.id, organization_id=user.organization_id)
+    await db.commit()
+    return _token_response(response, await _reload_user(db, user.id), tokens)
+
+
+@router.post("/demo", response_model=TokenResponse)
+async def demo_login(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    """'Explore' button: a read-only session in the shared demo organization."""
+    if not settings.DEMO_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo is not available")
+    limiter.hit(f"demo:{client_ip(request)}", settings.DEMO_RATE_LIMIT_PER_MINUTE, 60)
+
+    user = (
+        await db.execute(select(User).where(User.is_demo.is_(True), User.is_active.is_(True)).limit(1))
+    ).unique().scalar_one_or_none()
+    if user is None or not user.organization.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo is not available")
+
+    tokens = await create_session(db, user, request)
+    record_event(db, "login.demo", request=request, actor_user_id=user.id, organization_id=user.organization_id)
+    await db.commit()
+    return _token_response(response, user, tokens)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_tokens(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    _check_origin(request)
+    token = request.cookies.get(REFRESH_COOKIE)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No active session")
+    try:
+        user, tokens = await rotate_session(db, token)
+    except HTTPException as exc:
+        failed = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        _clear_refresh_cookie(failed)
+        return failed
+    await db.commit()
+    return _token_response(response, user, tokens)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    """End the current session. Works with the refresh cookie, a bearer token, or both."""
+    _check_origin(request)
+    session_ids = set()
+    if (token := request.cookies.get(REFRESH_COOKIE)) and (sid := session_id_from_refresh(token)):
+        session_ids.add(sid)
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            session_ids.add(uuid.UUID(decode_token(auth[7:].strip(), expected_type="access")["sid"]))
+        except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+            pass
+    for sid in session_ids:
+        await revoke_session(db, sid, "logout")
+    await db.commit()
+    _clear_refresh_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_all(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-
-    # Step 1: Find user by email
-    email = str(user_data.email).lower()
-
-    result = await db.execute(
-        select(User).where(User.email == email)
-    )
-
-    user = result.scalar_one_or_none()
-
-    # Step 2: Verify email and password
-    if user is None or not verify_password(
-        user_data.password,
-        user.hashed_password
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
-        )
-
-    # Step 3: Check whether account is active
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User account is inactive"
-        )
-
-    # Step 4: Generate JWT tokens
-    access_token = create_access_token(
-        user_id=str(user.id),
-        role=user.role.value
-    )
-
-    refresh_token = create_refresh_token(
-        user_id=str(user.id)
-    )
-
-    # Step 5: Return tokens
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        token_type="bearer"
-    )
+    """End every session of the current user on every device."""
+    await revoke_user_sessions(db, current_user.id, "logout_all")
+    record_event(db, "logout.all", request=request, actor_user_id=current_user.id,
+                 organization_id=current_user.organization_id)
+    await db.commit()
+    _clear_refresh_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response

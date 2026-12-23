@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in · Enterprise RAG AI</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="auth-page">
+  <main class="auth-wrap">
+    <a class="logo auth-logo" href="/">ER<span>AI</span></a>
+    <p class="sub">ENTERPRISE INTELLIGENCE</p>
+
+    <section class="auth-card" aria-labelledby="auth-title">
+      <h1 id="auth-title">Welcome</h1>
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-login" aria-selected="true" aria-controls="login-form" class="tab active">Sign in</button>
+        <button type="button" role="tab" id="tab-register" aria-selected="false" aria-controls="register-form" class="tab">Create account</button>
+      </div>
+
+      <p id="auth-error" class="form-error hidden" role="alert"></p>
+
+      <form id="login-form" class="form" novalidate>
+        <label>Email<input name="email" type="email" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+      </form>
+
+      <form id="register-form" class="form hidden" novalidate>
+        <label>Full name<input name="name" minlength="2" maxlength="150" autocomplete="name" required></label>
+        <label>Work email<input name="email" type="email" autocomplete="email" required></label>
+        <label>Designation<input name="designation" minlength="2" maxlength="100" placeholder="e.g. HR Manager" required></label>
+        <label>Organization name <span class="muted">(optional)</span><input name="organization_name" maxlength="150" placeholder="Your company"></label>
+        <label>Password <span class="muted">(min. 8 characters)</span><input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+        <button type="submit">Create account</button>
+        <p class="muted small">Signing up creates a new organization where you are the administrator.</p>
+      </form>
+
+      <div class="divider"><span>or</span></div>
+      <button type="button" id="explore" class="outline wide">Explore the demo without an account</button>
+    </section>
+  </main>
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/auth.js"></script>
+</body>
+</html>

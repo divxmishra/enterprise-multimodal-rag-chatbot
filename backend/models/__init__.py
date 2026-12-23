@@ -1,0 +1,18 @@
+"""Import every model so SQLAlchemy and Alembic see the full metadata."""
+from backend.models.audit import AuditLog
+from backend.models.organization import Department, Organization
+from backend.models.permission import Permission, Role, RolePermission, UserRole
+from backend.models.token import SessionRecord
+from backend.models.user import User
+
+__all__ = [
+    "AuditLog",
+    "Department",
+    "Organization",
+    "Permission",
+    "Role",
+    "RolePermission",
+    "SessionRecord",
+    "User",
+    "UserRole",
+]
