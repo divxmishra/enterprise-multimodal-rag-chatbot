@@ -142,3 +142,63 @@ async def load_roles(db: AsyncSession, names: Iterable[RoleName]) -> list[Role]:
     if len(roles) != len(wanted):
         raise RuntimeError("Roles are missing from the database; run `alembic upgrade head`.")
     return roles
+
+
+# ---------------------------------------------------------------------------
+# Document access. One rule, used as a SQL filter by listing, download, search and chat,
+# so content a user may not read can never be retrieved for the LLM.
+# ---------------------------------------------------------------------------
+
+def is_org_wide_document_admin(user: User) -> bool:
+    return has_permission(user, Perm.DOCUMENTS_MANAGE) and (
+        has_role(user, RoleName.ORG_ADMIN) or is_super_admin(user)
+    )
+
+
+def is_department_document_admin(user: User) -> bool:
+    return (
+        has_permission(user, Perm.DOCUMENTS_MANAGE)
+        and has_role(user, RoleName.DEPT_ADMIN)
+        and user.department_id is not None
+    )
+
+
+def readable_documents_condition(user: User):
+    """SQLAlchemy condition on Document: what `user` may read. Always tenant-scoped (super admins too)."""
+    from sqlalchemy import and_, false, or_
+
+    from backend.models.document import Document, DocumentPermission
+
+    if not has_permission(user, Perm.DOCUMENTS_READ):
+        return false()
+    same_org = Document.organization_id == user.organization_id
+    if is_org_wide_document_admin(user):
+        return same_org
+    user_grant = select(DocumentPermission.document_id).where(DocumentPermission.user_id == user.id)
+    options = [
+        Document.visibility == "organization",
+        Document.uploaded_by_id == user.id,
+        Document.id.in_(user_grant),
+    ]
+    if user.department_id is not None:
+        dept_grant = select(DocumentPermission.document_id).where(
+            DocumentPermission.department_id == user.department_id
+        )
+        options += [
+            and_(Document.visibility == "department", Document.department_id == user.department_id),
+            Document.id.in_(dept_grant),
+        ]
+        if is_department_document_admin(user):
+            options.append(Document.department_id == user.department_id)
+    return and_(same_org, or_(*options))
+
+
+def can_manage_document(user: User, document) -> bool:
+    """Delete, reprocess, upload new versions, change permissions."""
+    if user.is_demo or not user.is_active or document.organization_id != user.organization_id:
+        return False
+    if is_org_wide_document_admin(user):
+        return True
+    if is_department_document_admin(user) and document.department_id == user.department_id:
+        return True
+    return document.uploaded_by_id == user.id and has_permission(user, Perm.DOCUMENTS_UPLOAD)

@@ -21,6 +21,10 @@ os.environ["APP_ENV"] = "test"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["DEMO_ENABLED"] = "true"
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-that-is-long-enough-for-hs256")
+os.environ["LOCAL_STORAGE_DIR"] = "/tmp/rag-test-uploads"
+os.environ["S3_BUCKET"] = ""
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["WORKER_ENABLED"] = "false"
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -64,7 +68,7 @@ async def clean_tables():
 
     conn = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     try:
-        await conn.execute("TRUNCATE audit_logs, session_records")
+        await conn.execute("TRUNCATE audit_logs, session_records, documents CASCADE")
         await conn.execute("DELETE FROM users WHERE NOT is_demo")
         await conn.execute("DELETE FROM organizations WHERE NOT is_demo")
         await conn.execute("UPDATE organizations SET is_active = true")
@@ -73,6 +77,9 @@ async def clean_tables():
         await conn.close()
     limiter.reset()
     limiter.enabled = False
+    from backend.services import gemini
+
+    gemini.set_ai(FakeAI())
     yield
 
 
@@ -138,3 +145,63 @@ async def make_super_admin(client: AsyncClient, email: str) -> str:
     r = await client.post("/api/auth/login", json={"email": email, "password": PASSWORD})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
+
+
+# ---------- fake Gemini: deterministic, offline ----------
+
+import hashlib  # noqa: E402
+import math  # noqa: E402
+import re  # noqa: E402
+
+
+def fake_vector(text: str, dim: int = 768) -> list[float]:
+    """Hashed bag of words: texts that share words get similar vectors."""
+    vec = [0.0] * dim
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(word) < 3:
+            continue
+        h = int(hashlib.md5(word.encode()).hexdigest(), 16)
+        vec[h % dim] += 1.0
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    return [v / norm for v in vec]
+
+
+class FakeAI:
+    embedding_model = "gemini-embedding-001@768"
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.answer: str | None = None
+
+    async def generate(self, prompt, *, system=None, media=None, temperature=0.2, max_tokens=2048, json_mode=False):
+        self.calls.append({"prompt": prompt, "system": system, "media": media is not None, "json": json_mode})
+        if media is not None:
+            data, mime = media
+            if mime.startswith("audio/"):
+                return "Speaker 1: The quarterly town hall covered the new remote work policy."
+            if mime == "application/pdf":
+                return "=== Page 1 ===\nScanned invoice total is 4200 rupees."
+            return "Whiteboard notes: launch date is March 3."
+        if self.answer is not None:
+            return self.answer
+        return "Answer based on the sources [S1]."
+
+    async def embed(self, texts, task_type):
+        self.calls.append({"embed": len(texts), "task": task_type})
+        return [fake_vector(t) for t in texts]
+
+
+@pytest.fixture
+def fake_ai():
+    from backend.services import gemini
+
+    ai = FakeAI()
+    gemini.set_ai(ai)
+    return ai
+
+
+async def process_jobs() -> int:
+    from backend.database import AsyncSessionLocal
+    from backend.workers.ingestion_tasks import run_pending_jobs
+
+    return await run_pending_jobs(AsyncSessionLocal)

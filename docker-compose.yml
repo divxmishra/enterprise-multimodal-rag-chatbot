@@ -30,8 +30,13 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
+      # Live source for local development (restart the api container to reload).
+      - ./backend:/app/backend:ro
+      - ./frontend:/app/frontend:ro
+      - ./migrations:/app/migrations:ro
+      - ./scripts:/app/scripts:ro
       # Tests are not baked into the image; mount them for `docker compose exec api pytest`.
       - ./tests:/app/tests:ro
       - ./pytest.ini:/app/pytest.ini:ro

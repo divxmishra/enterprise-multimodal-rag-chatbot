@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from backend.api.admin import router as admin_router
 from backend.api.auth import router as auth_router
 from backend.api.departments import router as departments_router
+from backend.api.documents import jobs_router
+from backend.api.documents import router as documents_router
 from backend.api.health import VERSION
 from backend.api.health import router as health_router
 from backend.api.organizations import router as organizations_router
@@ -16,6 +18,7 @@ from backend.api.users import router as users_router
 from backend.config import settings
 from backend.database import engine
 from backend.middleware import SecurityHeadersMiddleware
+from backend.workers import worker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -23,7 +26,9 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    worker.start()
     yield
+    await worker.stop()
     await engine.dispose()
 
 
@@ -38,7 +43,10 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for router in (health_router, auth_router, users_router, admin_router, organizations_router, departments_router):
+for router in (
+    health_router, auth_router, users_router, admin_router, organizations_router, departments_router,
+    documents_router, jobs_router,
+):
     app.include_router(router)
 
 
