@@ -13,7 +13,7 @@ Evidence must be a real command or test result. See `docs/PROJECT_AUDIT.md` for 
 | 5. Advanced RAG | Semantic + keyword search, RRF, CrossEncoder, Gemini Flash, citations, history | **Not started** | None | Everything; Gemini key from the user | Phase 4 | Stubs only |
 | 6. Security and guardrails | Permission-aware retrieval, malware scan, sensitive data, prompt injection, audit log | **Partial**: audit log for auth and admin events exists | Audit tests in Phase 2 suite | Everything document-related | Phases 2 to 5 | `audit_logs` table |
 | 7. Frontend and testing | Dashboards, chat UI, documents UI, admin UI, tests, RAG eval | **Partial**: login, sign-up, Explore, basic dashboard with users and departments | Pages and assets return 200; not tested in a browser | Chat, documents, full admin UI | Phases 2 to 6 | `frontend/` |
-| 8. Render deployment | Web service, worker, Postgres, Key Value, storage, HTTPS, backups, monitoring | **Partial**: live at https://enterprise-rag-chatbot-uvol.onrender.com (2026-12-24). Web service and Postgres 16 + pgvector running on the free tier | Live checks 2026-12-24: health 200; database 200 with pgvector true; HSTS, CSP and X-Frame-Options present; demo 200 with HttpOnly+Secure+SameSite=Strict cookie; refresh rotation 200, 200; replaying an old refresh token gives 401 and revokes the session; foreign Origin 403; demo writes 403; no token 401; logout 204, then token 401; bad login 401 | Super Admin login check by owner; storage (Phase 3); backups and worker not available on free tier | Phase 2 | `render.yaml` |
+| 8. Render deployment | Web service, worker, Postgres, Key Value, storage, HTTPS, backups, monitoring | **Partial**: live at https://enterprise-rag-chatbot-uvol.onrender.com (2026-12-24). Web service and Postgres 16 + pgvector running on the free tier | Live checks 2026-12-24: health 200; database 200 with pgvector true; HSTS, CSP and X-Frame-Options present; demo 200 with HttpOnly+Secure+SameSite=Strict cookie; refresh rotation 200, 200; replaying an old refresh token gives 401 and revokes the session; foreign Origin 403; demo writes 403; no token 401; logout 204, then token 401; bad login 401; Super Admin login confirmed by owner | Storage (Phase 3); backups and worker not available on free tier | Phase 2 | `render.yaml` |
 
 ## Phase 2 details (2026-12-23)
 
@@ -53,4 +53,4 @@ Demo (Explore) users are additionally denied every write permission.
 6. Commits and pushes to `main` are approved.
 
 ## Next step
-Deployed and verified live (2026-12-24). Owner: sign in as Super Admin once, then delete SUPERADMIN_PASSWORD from the Render env vars. Next: Phase 3 (document processing); needs the S3-compatible provider choice.
+Deployed and verified live (2026-12-24). Super Admin login confirmed by owner. Owner: delete SUPERADMIN_PASSWORD from the Render env vars. Next: Phase 3 (document processing); needs the S3-compatible provider choice.
