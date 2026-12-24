@@ -1,0 +1,9 @@
+EXAMPLE CORP - IT SECURITY GUIDELINES (FICTIONAL DEMO DOCUMENT)
+
+Passwords must be at least 12 characters long and must not be reused across services. Use the company password manager.
+Multi-factor authentication is mandatory for email, VPN and all internal tools.
+Laptops are encrypted and are replaced every 3 years by the IT team. Report a lost or stolen laptop to the IT helpdesk within 1 hour.
+Do not install unapproved software. Request new software through the IT service portal; approval takes up to 3 working days.
+Phishing: never open unexpected attachments. Forward suspicious emails to the security team using the "Report phishing" button.
+Public Wi-Fi may only be used with the company VPN switched on.
+The IT helpdesk is available Monday to Friday, 9 am to 7 pm, on extension 4357.

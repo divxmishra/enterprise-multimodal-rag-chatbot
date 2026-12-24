@@ -18,6 +18,7 @@ COPY backend ./backend
 COPY frontend ./frontend
 COPY migrations ./migrations
 COPY scripts ./scripts
+COPY sample_documents/demo ./sample_documents/demo
 COPY alembic.ini ./alembic.ini
 COPY docker/start.sh ./start.sh
 

@@ -9,6 +9,8 @@ fi
 if [ -n "${SUPERADMIN_EMAIL:-}" ] && [ -n "${SUPERADMIN_PASSWORD:-}" ]; then
   python -m scripts.create_admin || echo "Super admin bootstrap failed; see the error above."
 fi
+# Fictional sample documents for the public demo + re-index after an embedding-model change. Never fatal.
+python -m scripts.seed_demo || true
 exec uvicorn backend.main:app \
   --host 0.0.0.0 \
   --port "${PORT:-8000}" \

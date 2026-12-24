@@ -37,6 +37,7 @@ services:
       - ./frontend:/app/frontend:ro
       - ./migrations:/app/migrations:ro
       - ./scripts:/app/scripts:ro
+      - ./sample_documents:/app/sample_documents:ro
       # Tests are not baked into the image; mount them for `docker compose exec api pytest`.
       - ./tests:/app/tests:ro
       - ./pytest.ini:/app/pytest.ini:ro

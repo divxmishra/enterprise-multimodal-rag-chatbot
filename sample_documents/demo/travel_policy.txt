@@ -1,0 +1,9 @@
+EXAMPLE CORP - TRAVEL AND EXPENSE POLICY (FICTIONAL DEMO DOCUMENT)
+Effective date: 1 January 2026.
+
+Flights: Economy class for all flights under 6 hours. Business class may be approved by a director for flights over 6 hours.
+Hotels: The hotel limit is 6000 rupees per night in metro cities and 4000 rupees per night elsewhere.
+Meals: A daily meal allowance of 1500 rupees is paid while travelling. Alcohol is not reimbursed.
+Local transport: Use app-based cabs or public transport. Keep receipts for every ride above 200 rupees.
+Claims: Submit expense claims with receipts in the finance portal within 30 days of returning. Claims submitted later need approval from the finance manager.
+Advances: A travel advance of up to 20000 rupees can be requested 7 days before the trip.

@@ -1,70 +1,108 @@
 # Enterprise Multimodal RAG Chatbot
 
-An enterprise knowledge platform: employees ask questions across company documents, images and recordings, and get answers grounded only in the sources they are allowed to see.
+An enterprise knowledge assistant. Employees upload documents, images and recordings, then ask questions
+and get answers grounded **only** in sources they are allowed to read, with citations down to the page.
 
-**Stack:** FastAPI, PostgreSQL 16 + pgvector, SQLAlchemy 2 (async), Alembic, Vanilla HTML/CSS/JS, Docker. Deployment target: Render.
+**Live:** https://enterprise-rag-chatbot-uvol.onrender.com (free tier: the first visit after 15 idle minutes
+takes about a minute). Click **Explore the demo** to try it without an account.
 
-## Current status
+> **Sample data only.** This deployment uses Google Gemini's free tier, which may use inputs to improve
+> Google's products. Do not upload real confidential documents.
 
-| Phase | Status |
-|---|---|
-| 1. Setup and infrastructure | Done |
-| 2. Authentication and RBAC | Done (see below) |
-| 3 to 8. Documents, embeddings, RAG, guardrails, full UI, Render deployment | Not started |
+**Stack:** FastAPI, PostgreSQL 16 + pgvector, SQLAlchemy 2 (async), Alembic, Gemini API (embeddings, OCR,
+transcription, reranking, answers), Backblaze B2 (S3 API), Vanilla HTML/CSS/JS, Docker, Render.
 
-The detailed tracker is in [docs/PROJECT_PROGRESS.md](docs/PROJECT_PROGRESS.md), and the audit is in [docs/PROJECT_AUDIT.md](docs/PROJECT_AUDIT.md). Do not store confidential documents yet: document handling does not exist.
+## Features
 
-### What works today
-- **Open sign-up:** creates a new organization with you as its Organization Admin.
-- **Explore button:** a shared, read-only demo account, so anyone can look around without signing up.
-- **Login:** Argon2id password hashing, short-lived JWT access tokens (15 min), and refresh tokens in an HttpOnly cookie.
-- **Refresh-token rotation with reuse detection:** replaying an old refresh token ends the session.
-- **Sessions:** logout, logout from all devices, and a password change signs out other sessions. Sessions are checked on every request, so logout and deactivation take effect immediately.
-- **Four roles:** Super Admin, Organization Admin, Department Admin, Employee. Permissions are stored in the database and checked by one central service (`backend/services/authorization.py`); anything not granted is denied.
-- **Isolation:** users of one organization cannot see another's data. Lookups across organizations return 404.
-- **Management APIs:** users, departments, organizations, roles and audit logs.
-- **Security:** rate limiting on login, sign-up and demo; security headers (CSP, X-Frame-Options, HSTS in production); an Origin check on cookie endpoints.
-- **Migrations run automatically** when the container starts.
+- **Accounts and organizations.** Open sign-up creates an organization with you as its admin; a shared
+  read-only **Explore** account shows a demo organization with fictional policies.
+- **Four roles** (Super Admin, Organization Admin, Department Admin, Employee) with database-stored
+  permissions checked by one central service; anything not granted is denied.
+- **Documents:** PDF (text layer, scanned pages OCR'd), DOCX (headings and tables), CSV, TXT, PNG/JPG (OCR),
+  WAV/MP3/M4A (speech-to-text). Type and file-signature checks, 25 MB limit, private storage, versions,
+  preview, download, reprocess, delete, duplicate detection, sensitive-data flags.
+- **Access per document:** whole organization, one department, or restricted, plus explicit grants to people
+  or departments.
+- **Background processing** in a durable Postgres queue: retries with back-off, survives restarts, visible
+  to admins.
+- **Hybrid retrieval:** pgvector (HNSW, cosine) + Postgres full text, fused with Reciprocal Rank Fusion,
+  reranked by Gemini. The permission filter is inside the SQL, so text you cannot read never reaches the AI.
+- **Grounded chat:** citations with document, page and version; says so when the documents don't cover a
+  question (without calling the AI); flags conflicting versions; conversation history, rename, delete, retry.
+- **Guardrails:** prompt-injection checks on questions, neutralised delimiters in retrieved text, masking of
+  card numbers, government ids and secrets, citation validation.
+- **Admin:** users and roles, departments, processing jobs, audit log.
+- **Security:** Argon2id, short-lived JWTs, rotating HttpOnly refresh cookie with reuse detection, rate
+  limits, strict CSP and security headers, audit trail.
 
-## Run locally (Windows, Docker Desktop)
+## Architecture
 
-1. `Copy-Item .env.example .env`
-2. In `.env`, set the same strong password in `POSTGRES_PASSWORD` and inside `DATABASE_URL`, and set `JWT_SECRET_KEY`:
-   `python -c "import secrets; print(secrets.token_urlsafe(48))"`
-3. `docker compose up --build -d`
-4. Open http://localhost:8000 (app) or http://localhost:8000/docs (API docs).
+```mermaid
+flowchart LR
+    B[Browser] -->|HTTPS| W[FastAPI on Render<br/>API + frontend + worker]
+    W --> P[(Postgres 16<br/>pgvector + full text)]
+    W --> S[(Backblaze B2<br/>private bucket)]
+    W --> G[Gemini API]
+```
 
-### Create the first Super Admin
-The password is prompted for (or read from `SUPERADMIN_PASSWORD`); it is never passed on the command line:
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Free-tier substitutions (Gemini instead of local
+models, in-process worker instead of RQ, 768-dimension vectors) are listed there and in CLAUDE.md §25.
+
+## Run locally (Docker Desktop)
+
+1. `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
+2. In `.env`, set the same strong password in `POSTGRES_PASSWORD` and `DATABASE_URL`, and set
+   `JWT_SECRET_KEY` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`).
+   Optional: `GEMINI_API_KEY` for OCR, transcription, semantic search and answers. Without `S3_BUCKET`,
+   uploads are stored in a local folder (development only).
+3. `docker compose up --build -d` (if port 8000 is taken: `API_PORT=8001 docker compose up -d`).
+4. Open http://localhost:8000 (app) or http://localhost:8000/docs (API).
+
+Create a Super Admin (the password is prompted for, never passed on the command line):
 
 ```
 docker compose exec api python -m scripts.create_admin --email you@company.com --name "Your Name"
 ```
 
-### Run the tests
-The tests use a separate `<db>_test` database. Every run migrates it down and then up again, so the migrations are tested too.
+## Tests
 
 ```
 docker compose exec api pytest
 ```
 
-### Useful commands
-`docker compose ps` · `docker compose logs -f api` · `docker compose down`
+The suite uses a separate `<db>_test` database, migrates it down and up on every run, and replaces Gemini
+with a deterministic offline fake, so it needs no API key. See [docs/TESTING.md](docs/TESTING.md) for what is
+covered and what is not.
 
-## API overview (Phase 2)
+## Deploy
 
-| Method and path | Who |
-|---|---|
-| `POST /api/auth/register` · `/login` · `/demo` · `/refresh` · `/logout` · `/logout-all` | public / signed in |
-| `GET, PATCH /api/users/me` · `POST /api/users/me/password` | signed in (not the demo account) |
-| `GET, POST /api/admin/users` · `GET, PATCH /api/admin/users/{id}` | admins (scoped) |
-| `GET /api/admin/roles` · `GET /api/admin/audit-logs` | admins |
-| `GET, POST /api/departments` · `PATCH, DELETE /api/departments/{id}` | read: everyone · write: org admins |
-| `GET, PATCH /api/organizations/me` | everyone / org admins |
-| `GET /api/admin/organizations` · `PATCH /api/admin/organizations/{id}` | super admin |
-| `GET /api/health` · `GET /api/health/database` | public |
+Render Blueprint (`render.yaml`): one free web service and one free Postgres. Storage and Gemini are added as
+environment variables in the Render dashboard. Step by step: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## API examples
+
+```bash
+URL=https://enterprise-rag-chatbot-uvol.onrender.com
+TOKEN=$(curl -s -X POST $URL/api/auth/demo | python -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+curl -s "$URL/api/search?q=annual%20leave" -H "Authorization: Bearer $TOKEN"
+```
+
+Full reference: [docs/API.md](docs/API.md) and `/docs` on the running service.
+
+## Documentation
+
+[Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) ·
+[Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Testing](docs/TESTING.md) ·
+[Audit](docs/PROJECT_AUDIT.md) · [Progress](docs/PROJECT_PROGRESS.md)
 
 ## Known limitations
-- The rate limiter keeps its counters in memory, which is fine for one web instance. With several instances it must move to Redis.
-- Email verification is not implemented yet (`is_verified` is stored but not enforced).
-- Old revoked and expired session rows are not cleaned up yet.
+
+- **Free tier:** the database expires 30 days after creation and has no backups; the service sleeps when idle;
+  one instance only (rate limits are in memory); Gemini free-tier quotas are small and may return "busy".
+- **Not yet verified live:** Backblaze storage and the real Gemini API (the tests use stand-ins). Until both
+  keys are set in Render, live uploads return 503 and chat says the AI service is not configured.
+- **No antivirus scan.** Uploads get type and signature checks only.
+- Files over 18 MB cannot be OCR'd or transcribed (Gemini inline limit); larger text PDFs/DOCX are fine.
+- No streaming answers, e-mail verification or MFA. Prompt-injection and sensitive-data detection are
+  heuristics, not guarantees.
+- Backup and restore have not been tested.

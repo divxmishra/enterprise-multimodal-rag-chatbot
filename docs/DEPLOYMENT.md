@@ -8,8 +8,8 @@ The platform runs on Render's free tier, chosen by the project owner on 2026-12-
 |---|---|---|
 | FastAPI API + frontend (same origin) | Web Service (Docker), `plan: free` | 512 MB RAM; sleeps after 15 idle minutes (first request then takes about a minute); may restart at any time; 750 instance-hours per month per workspace |
 | PostgreSQL 16 + pgvector | Render Postgres, `plan: free` | **Expires 30 days after creation** (14-day grace to upgrade, then deleted); small storage; no backups |
-| Background jobs | none (no free workers) | Document processing will run inside the web service, queued in Postgres so jobs survive restarts |
-| Uploaded files | external S3-compatible storage (Phase 3) | Render's filesystem is wiped on every deploy and restart |
+| Background jobs | none (no free workers) | Document processing runs inside the web service, one job at a time, queued in Postgres so jobs survive restarts |
+| Uploaded files | Backblaze B2 bucket (S3 API), private | Render's filesystem is wiped on every deploy and restart |
 | AI (embeddings, OCR, transcription, answers) | Gemini API | Free-tier inputs **may be used by Google to improve its products**: do not upload real confidential documents |
 
 ### Approved deviations from the master spec
@@ -28,7 +28,8 @@ These steps happen in your Render account; nobody else should do them for you.
 3. Render asks for the `sync: false` values:
    - `SUPERADMIN_EMAIL`: your email, for the platform Super Admin.
    - `SUPERADMIN_PASSWORD`: a strong password (12+ characters). Type it only into Render, never into chat or git.
-   - `GEMINI_API_KEY`: can be left empty until Phase 3.
+   - `GEMINI_API_KEY`: can be left empty at first (see "Gemini" below).
+   - `S3_*`: can be left empty at first (see "Document storage" below).
 4. Click **Apply**. The first Docker build takes a few minutes. On start the container runs the database migrations (which also enable pgvector) and creates the Super Admin.
 5. When the service shows **Live**, open its URL (`https://<name>.onrender.com`).
 6. After you have logged in once as Super Admin, delete `SUPERADMIN_PASSWORD` from **Environment** (the account stays).
@@ -37,11 +38,62 @@ These steps happen in your Render account; nobody else should do them for you.
 
 After this, every push to `main` redeploys automatically.
 
+## Document storage (Backblaze B2)
+
+Without a bucket, production refuses uploads with `503 Document storage is not configured yet`; everything
+else works.
+
+1. Sign up at https://www.backblaze.com and choose **B2 Cloud Storage**.
+2. **Buckets > Create a Bucket**: a unique name, **Private**, default encryption **Enable**, Object Lock off.
+   Note the bucket's **Endpoint**, e.g. `s3.us-west-004.backblazeb2.com`.
+3. **Application Keys > Add a New Application Key**: access to this bucket only, **Read and Write**. Copy
+   `keyID` and `applicationKey` (shown once). The master key does not work with the S3 API.
+4. In Render, web service > **Environment**, add:
+
+| Variable | Value |
+|---|---|
+| `S3_ENDPOINT_URL` | `https://` + the endpoint |
+| `S3_ACCESS_KEY_ID` | keyID |
+| `S3_SECRET_ACCESS_KEY` | applicationKey |
+| `S3_BUCKET` | bucket name |
+| `S3_REGION` | the region part of the endpoint, e.g. `us-west-004` |
+
+5. Save (Render redeploys). `GET /api/health/services` should then report storage as configured and
+   reachable. On start the app loads five fictional sample documents into the demo organization.
+
+Any S3-compatible provider (Cloudflare R2, AWS S3) uses the same variables. The B2 integration has not yet
+been tested against a real bucket (tests use a local folder).
+
+## Gemini
+
+1. Create a key at https://aistudio.google.com/apikey.
+2. Add `GEMINI_API_KEY` in Render > Environment. Optional: `GEMINI_CHAT_MODEL` (default
+   `gemini-flash-latest`), `RERANK_ENABLED=false` to save quota.
+3. After the redeploy, documents indexed without vectors are re-queued automatically.
+
+Without a key, text documents are indexed for keyword search only, images, audio and scanned PDFs fail with
+a clear message, and chat replies that the AI service is not configured. The Gemini integration has not yet
+been tested against the real API (tests use a fake client); verify it after adding the key.
+
+## Backups (manual)
+
+Render's free database has no backups. A manual dump from your own machine needs the PostgreSQL client and
+the database's **External Database URL** (add your IP to the database's access list first):
+
+```
+pg_dump --format=custom --no-owner "<external database url>" > rag_backup.dump
+pg_restore --no-owner --clean --if-exists -d "<target database url>" rag_backup.dump
+```
+
+**Not tested yet**: neither the dump nor the restore has been run against this deployment. Uploaded files
+live in B2 and are not part of the dump.
+
 ## Checking a deployment
 
 ```
 curl https://<name>.onrender.com/api/health            # {"status":"healthy",...}
 curl https://<name>.onrender.com/api/health/database   # {"status":"connected","pgvector":true}
+curl https://<name>.onrender.com/api/health/services   # storage and Gemini configured?
 ```
 
 Then, in a browser:
@@ -63,3 +115,7 @@ The free database is deleted 30 days after creation, plus a 14-day grace period.
 | `/api/health/database` returns 503 | Database expired, suspended or unreachable. Check the database page in Render. |
 | Login works but refresh logs you out | The cookie is `Secure`, so the site must be opened over `https://`. |
 | `429 Too many attempts` | Rate limiter; wait a minute. Counters reset when the instance restarts. |
+| Upload returns 503 | `S3_*` variables missing. |
+| Storage `reachable: false` | Wrong endpoint, region, bucket or key, or the key is not allowed on that bucket. |
+| Documents stay `queued` | The instance was asleep; open the site to wake it. See **Admin > Processing jobs**. |
+| Answers say the AI service is busy | Gemini free-tier quota (429). Retry after a minute. |

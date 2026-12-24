@@ -9,6 +9,8 @@ const Api = (() => {
 
   function errorMessage(data, status) {
     if (data && typeof data.detail === 'string') return data.detail;
+    if (data && data.detail && typeof data.detail.message === 'string') return data.detail.message;
+    if (status === 413) return 'The file is too large.';
     if (data && Array.isArray(data.detail)) {
       return data.detail.map((e) => {
         const field = Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : '';
@@ -19,16 +21,17 @@ const Api = (() => {
     return `Request failed (${status})`;
   }
 
-  async function raw(path, { method = 'GET', body } = {}) {
+  async function raw(path, { method = 'GET', body, form, binary = false } = {}) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch(path, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: form || (body !== undefined ? JSON.stringify(body) : undefined),
       credentials: 'same-origin',
     });
+    if (binary && res.ok) return { res, data: await res.blob() };
     const data = res.status === 204 ? null : await res.json().catch(() => null);
     return { res, data };
   }
@@ -65,5 +68,22 @@ const Api = (() => {
     try { await raw('/api/auth/logout', { method: 'POST' }); } finally { accessToken = null; }
   }
 
-  return { request, refresh, setSession, logout };
+  /** Fetch a protected file as a Blob (the Authorization header cannot be sent by a plain link). */
+  async function blob(path) {
+    return request(path, { binary: true });
+  }
+
+  async function download(path, filename) {
+    const data = await blob(path);
+    const url = URL.createObjectURL(data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'download';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  return { request, refresh, setSession, logout, blob, download };
 })();

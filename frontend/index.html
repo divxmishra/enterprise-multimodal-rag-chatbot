@@ -11,12 +11,13 @@
   <aside>
     <div class="logo">ER<span>AI</span></div>
     <p class="sub">ENTERPRISE INTELLIGENCE</p>
-    <nav>
-      <a class="selected" href="/">Overview</a>
-      <a class="disabled" aria-disabled="true">AI Chat · coming soon</a>
-      <a class="disabled" aria-disabled="true">Documents · coming soon</a>
+    <nav id="nav" aria-label="Main">
+      <a href="#/overview" data-view="overview">Overview</a>
+      <a href="#/chat" data-view="chat" class="needs-auth hidden">AI Chat</a>
+      <a href="#/documents" data-view="documents" class="needs-auth hidden">Documents</a>
+      <a href="#/admin" data-view="admin" class="needs-admin hidden">Admin</a>
     </nav>
-    <div class="bottom">v0.2 · Phase 2</div>
+    <div class="bottom">v0.3</div>
   </aside>
 
   <main>
@@ -31,9 +32,10 @@
       </div>
     </header>
 
-    <p id="demo-banner" class="banner hidden">You are exploring a read-only demo. <a href="/login">Create an account</a> to use your own organization.</p>
+    <p id="demo-banner" class="banner hidden">You are exploring a read-only demo with sample documents. <a href="/login">Create an account</a> to use your own organization.</p>
+    <p class="banner warn">Demo deployment: answers are generated with Google Gemini's free tier, which may use inputs to improve Google's products. Upload sample documents only, never real confidential data.</p>
 
-    <!-- Shown to visitors who are not signed in -->
+    <!-- Visitors who are not signed in -->
     <section id="public-view" class="hero hidden">
       <div class="pill">ENTERPRISE RAG · ACCESS CONTROLLED</div>
       <h2>Knowledge connected.<br><em>Access controlled.</em></h2>
@@ -45,28 +47,122 @@
       <p id="public-error" class="form-error hidden" role="alert"></p>
     </section>
 
-    <!-- Shown when signed in -->
-    <section id="app-view" class="hidden">
+    <!-- Overview -->
+    <section id="view-overview" class="view hidden">
       <div class="grid">
         <article><span class="icon">ORG</span><h4>Organization</h4><p id="org-name">-</p></article>
         <article><span class="icon">ROLE</span><h4>Your role</h4><p id="user-roles">-</p></article>
         <article><span class="icon">DEPT</span><h4>Department</h4><p id="user-dept">-</p></article>
       </div>
+      <div class="grid">
+        <article><span class="icon">DOC</span><h4>Documents you can read</h4><p id="doc-count">-</p><a href="#/documents">Open documents</a></article>
+        <article><span class="icon">AI</span><h4>Conversations</h4><p id="conv-count">-</p><a href="#/chat">Ask a question</a></article>
+        <article><span class="icon">SYS</span><h4>System status</h4><p id="sys-status">Checking…</p></article>
+      </div>
+    </section>
 
-      <section id="admin-panel" class="panel hidden">
+    <!-- Chat -->
+    <section id="view-chat" class="view hidden">
+      <div class="chat-layout">
+        <div class="panel conv-panel">
+          <div class="panel-head"><h3>Conversations</h3><button id="new-conv" type="button" class="small-btn">New</button></div>
+          <ul id="conv-list" class="conv-list"></ul>
+        </div>
+        <div class="panel chat-panel">
+          <div class="panel-head">
+            <h3 id="conv-title">New conversation</h3>
+            <div class="row-actions">
+              <button id="rename-conv" type="button" class="outline small-btn hidden">Rename</button>
+              <button id="delete-conv" type="button" class="outline small-btn danger hidden">Delete</button>
+            </div>
+          </div>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="ask-form" class="ask-form">
+            <label class="sr-only" for="question">Your question</label>
+            <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Ask about your documents…"></textarea>
+            <button type="submit" id="ask-btn">Ask</button>
+          </form>
+          <p id="chat-error" class="form-error hidden" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Documents -->
+    <section id="view-documents" class="view hidden">
+      <section id="upload-panel" class="panel hidden">
+        <div class="panel-head"><h3>Upload a document</h3><span class="muted small">PDF, DOCX, CSV, TXT, PNG, JPG, WAV, MP3, M4A · up to 25 MB</span></div>
+        <form id="upload-form" class="form upload-form">
+          <label>File<input type="file" name="file" required accept=".pdf,.docx,.csv,.txt,.png,.jpg,.jpeg,.wav,.mp3,.m4a"></label>
+          <label>Title (optional)<input name="title" maxlength="255"></label>
+          <label>Who can read it
+            <select name="visibility">
+              <option value="organization">Everyone in my organization</option>
+              <option value="department">My department only</option>
+              <option value="restricted">Only me and administrators</option>
+            </select>
+          </label>
+          <button type="submit">Upload</button>
+        </form>
+        <p class="muted small">Files are checked for type and signature (this is not a virus scan) and stored privately.</p>
+        <p id="upload-error" class="form-error hidden" role="alert"></p>
+      </section>
+      <section class="panel">
         <div class="panel-head">
-          <h3>People in your organization</h3>
-          <span class="muted small" id="user-count"></span>
+          <h3>Documents</h3>
+          <div class="row-actions">
+            <input id="doc-search" type="search" placeholder="Filter by title" aria-label="Filter documents by title">
+            <button id="refresh-docs" type="button" class="outline small-btn">Refresh</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Status</th></tr></thead>
+            <thead><tr><th>Title</th><th>Type</th><th>Access</th><th>Status</th><th>Version</th><th>Actions</th></tr></thead>
+            <tbody id="doc-rows"></tbody>
+          </table>
+        </div>
+        <p id="doc-empty" class="muted hidden">No documents yet.</p>
+        <p id="doc-error" class="form-error hidden" role="alert"></p>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h3>Search documents</h3></div>
+        <form id="search-form" class="inline-form">
+          <input name="q" required maxlength="500" placeholder="Search across documents you can read" aria-label="Search query">
+          <button type="submit">Search</button>
+        </form>
+        <ul id="search-results" class="results"></ul>
+      </section>
+    </section>
+
+    <!-- Admin -->
+    <section id="view-admin" class="view hidden">
+      <div class="tabs admin-tabs" role="tablist">
+        <button class="tab active" data-tab="users" type="button">Users</button>
+        <button class="tab" data-tab="departments" type="button">Departments</button>
+        <button class="tab" data-tab="jobs" type="button">Processing jobs</button>
+        <button class="tab" data-tab="audit" type="button">Audit log</button>
+      </div>
+
+      <section id="tab-users" class="panel admin-tab">
+        <div class="panel-head"><h3>People</h3><span class="muted small" id="user-count"></span></div>
+        <form id="user-form" class="form grid-form hidden">
+          <label>Name<input name="name" required minlength="2" maxlength="150"></label>
+          <label>Email<input name="email" type="email" required></label>
+          <label>Temporary password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+          <label>Designation<input name="designation" required minlength="2" maxlength="100"></label>
+          <label>Department<select name="department_id" class="dept-select"><option value="">None</option></select></label>
+          <label>Role<select name="role" class="role-select"></select></label>
+          <button type="submit">Add user</button>
+        </form>
+        <p id="user-error" class="form-error hidden" role="alert"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody id="user-rows"></tbody>
           </table>
         </div>
       </section>
 
-      <section class="panel">
+      <section id="tab-departments" class="panel admin-tab hidden">
         <div class="panel-head"><h3>Departments</h3></div>
         <ul id="dept-list" class="chips"></ul>
         <form id="dept-form" class="inline-form hidden">
@@ -75,18 +171,65 @@
         </form>
         <p id="dept-error" class="form-error hidden" role="alert"></p>
       </section>
-    </section>
 
-    <h3>Infrastructure status</h3>
-    <div class="grid">
-      <article><span class="icon">API</span><h4>FastAPI Backend</h4><p id="api-status">Not checked</p><button id="check-api" type="button" class="outline small-btn">Check</button></article>
-      <article><span class="icon">DB</span><h4>PostgreSQL</h4><p id="db-status">Not checked</p><button id="check-db" type="button" class="outline small-btn">Check</button></article>
-      <article><span class="icon">RAG</span><h4>AI Retrieval</h4><p>Not implemented yet (Phases 3 to 5)</p></article>
-    </div>
+      <section id="tab-jobs" class="panel admin-tab hidden">
+        <div class="panel-head"><h3>Processing jobs</h3><button id="refresh-jobs" type="button" class="outline small-btn">Refresh</button></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Document</th><th>Version</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th></tr></thead>
+            <tbody id="job-rows"></tbody>
+          </table>
+        </div>
+        <p id="job-error" class="form-error hidden" role="alert"></p>
+      </section>
+
+      <section id="tab-audit" class="panel admin-tab hidden">
+        <div class="panel-head"><h3>Audit log</h3><button id="refresh-audit" type="button" class="outline small-btn">Refresh</button></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Action</th><th>Target</th><th>IP</th></tr></thead>
+            <tbody id="audit-rows"></tbody>
+          </table>
+        </div>
+        <p id="audit-error" class="form-error hidden" role="alert"></p>
+      </section>
+    </section>
   </main>
 </div>
+
+<!-- Document detail dialog -->
+<dialog id="doc-dialog" aria-labelledby="dlg-title">
+  <div class="dialog-head"><h3 id="dlg-title">Document</h3><button id="dlg-close" type="button" class="outline small-btn">Close</button></div>
+  <p id="dlg-meta" class="muted small"></p>
+  <p id="dlg-flags" class="banner warn hidden"></p>
+  <div id="dlg-media"></div>
+  <div id="dlg-actions" class="actions"></div>
+  <div id="dlg-perms" class="hidden">
+    <h4>Access</h4>
+    <form id="perm-form" class="form">
+      <label>Who can read it
+        <select name="visibility">
+          <option value="organization">Everyone in the organization</option>
+          <option value="department">One department</option>
+          <option value="restricted">Uploader, administrators and people below</option>
+        </select>
+      </label>
+      <label>Department<select name="department_id" class="dept-select"><option value="">None</option></select></label>
+      <fieldset><legend>Also share with departments</legend><div id="perm-depts" class="checks"></div></fieldset>
+      <button type="submit">Save access</button>
+    </form>
+    <p id="perm-error" class="form-error hidden" role="alert"></p>
+  </div>
+  <h4>Extracted text</h4>
+  <div id="dlg-preview" class="preview"></div>
+</dialog>
+
 <script src="/static/js/theme.js"></script>
 <script src="/static/js/api.js"></script>
+<script src="/static/js/ui.js"></script>
+<script src="/static/js/chat.js"></script>
+<script src="/static/js/uploads.js"></script>
+<script src="/static/js/admin.js"></script>
 <script src="/static/js/app.js"></script>
 </body>
 </html>
