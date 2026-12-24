@@ -8,6 +8,8 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.api.admin import router as admin_router
 from backend.api.auth import router as auth_router
+from backend.api.chat import router as chat_router
+from backend.api.chat import search_router
 from backend.api.departments import router as departments_router
 from backend.api.documents import jobs_router
 from backend.api.documents import router as documents_router
@@ -45,7 +47,7 @@ app.add_middleware(
 
 for router in (
     health_router, auth_router, users_router, admin_router, organizations_router, departments_router,
-    documents_router, jobs_router,
+    documents_router, jobs_router, chat_router, search_router,
 ):
     app.include_router(router)
 

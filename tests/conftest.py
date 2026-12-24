@@ -68,7 +68,7 @@ async def clean_tables():
 
     conn = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     try:
-        await conn.execute("TRUNCATE audit_logs, session_records, documents CASCADE")
+        await conn.execute("TRUNCATE audit_logs, session_records, documents, conversations CASCADE")
         await conn.execute("DELETE FROM users WHERE NOT is_demo")
         await conn.execute("DELETE FROM organizations WHERE NOT is_demo")
         await conn.execute("UPDATE organizations SET is_active = true")
@@ -182,9 +182,18 @@ class FakeAI:
             if mime == "application/pdf":
                 return "=== Page 1 ===\nScanned invoice total is 4200 rupees."
             return "Whiteboard notes: launch date is March 3."
+        if json_mode:  # rerank request: score passages by word overlap with the question
+            import json
+
+            question = set(re.findall(r"[a-z0-9]{3,}", prompt.split("\n", 1)[0].lower()))
+            scores = []
+            for pid, body in re.findall(r'<passage id="(\d+)">(.*?)</passage>', prompt, re.S):
+                overlap = len(question & set(re.findall(r"[a-z0-9]{3,}", body.lower())))
+                scores.append({"id": int(pid), "score": min(10, overlap * 3)})
+            return json.dumps({"scores": scores})
         if self.answer is not None:
             return self.answer
-        return "Answer based on the sources [S1]."
+        return "According to the documents, this is covered in the first source [S1]."
 
     async def embed(self, texts, task_type):
         self.calls.append({"embed": len(texts), "task": task_type})
