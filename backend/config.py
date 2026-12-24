@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     GEMINI_CHAT_MODEL: str = Field(
         default="gemini-flash-latest", validation_alias=AliasChoices("GEMINI_CHAT_MODEL", "GEMINI_MODEL")
     )
+    # Tried in order when the chat model is overloaded (503), rate limited (429) or unavailable (404).
+    GEMINI_FALLBACK_MODELS: str = "gemini-flash-lite-latest,gemini-2.5-flash,gemini-2.5-flash-lite"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     # Must match the vector column created by the migrations (768).
     EMBEDDING_DIMENSIONS: int = 768

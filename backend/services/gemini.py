@@ -9,6 +9,7 @@ import base64
 import contextvars
 import logging
 import math
+import time
 from typing import Protocol
 
 import httpx
@@ -65,6 +66,8 @@ class GeminiClient:
     def __init__(self, api_key: str) -> None:
         self._key = api_key
         self.last_error: str | None = None
+        self._preferred: str | None = None
+        self._preferred_until = 0.0
         self.chat_model = settings.GEMINI_CHAT_MODEL
         self.embedding_model = f"{settings.GEMINI_EMBEDDING_MODEL}@{settings.EMBEDDING_DIMENSIONS}"
         self._http = httpx.AsyncClient(
@@ -75,7 +78,8 @@ class GeminiClient:
 
     async def _post(self, path: str, body: dict) -> dict:
         fast = interactive.get()
-        attempts = 2 if fast else 4
+        # In a user request, one try per model: the fallback model is a better bet than waiting.
+        attempts = 1 if fast else 4
         timeout = httpx.Timeout(INTERACTIVE_TIMEOUT if fast else BACKGROUND_TIMEOUT, connect=10.0)
         delay = 1.0 if fast else 2.0
         for attempt in range(attempts):
@@ -105,6 +109,35 @@ class GeminiClient:
             raise AIError(self.last_error, retryable=resp.status_code in RETRYABLE_STATUS)
         raise AIError("Gemini did not respond", retryable=True)
 
+    def _model_order(self) -> list[str]:
+        models = [settings.GEMINI_CHAT_MODEL] + [
+            m.strip() for m in settings.GEMINI_FALLBACK_MODELS.split(",") if m.strip()
+        ]
+        models = list(dict.fromkeys(models))
+        # Prefer the model that last worked for a while, so a busy primary is not hit on every call.
+        if self._preferred and time.monotonic() < self._preferred_until and self._preferred in models:
+            models.remove(self._preferred)
+            models.insert(0, self._preferred)
+        return models
+
+    async def _generate_with_fallback(self, body: dict) -> dict:
+        """Try the chat model, then the fallbacks, when a model is overloaded, rate limited or missing."""
+        errors = []
+        for model in self._model_order():
+            try:
+                data = await self._post(f"/models/{model}:generateContent", body)
+            except AIError as exc:
+                errors.append(f"{model}: {exc}")
+                if exc.retryable or "error 404" in str(exc):
+                    continue
+                raise
+            self.chat_model = model
+            self._preferred = model
+            self._preferred_until = time.monotonic() + 600
+            return data
+        retryable = not all("error 404" in e for e in errors)
+        raise AIError("; ".join(errors)[:500], retryable=retryable)
+
     async def generate(
         self,
         prompt: str,
@@ -132,7 +165,7 @@ class GeminiClient:
             body["generationConfig"]["responseMimeType"] = "application/json"
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
-        data = await self._post(f"/models/{self.chat_model}:generateContent", body)
+        data = await self._generate_with_fallback(body)
         candidates = data.get("candidates") or []
         if not candidates:
             reason = (data.get("promptFeedback") or {}).get("blockReason", "no answer")

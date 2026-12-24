@@ -52,5 +52,30 @@ async def test_interactive_calls_fail_fast_on_quota(monkeypatch):
         await client.generate("hi")
     except gemini.AIError as exc:
         assert exc.retryable and "429" in str(exc)
-    assert calls["n"] == 1  # no minute-long wait inside a user request
+    # One try per model (primary + fallbacks), no minute-long wait inside a user request.
+    assert calls["n"] == len(client._model_order())
+    gemini.interactive.set(False)
+
+
+async def test_fallback_model_used_when_primary_overloaded():
+    import httpx
+
+    from backend.services import gemini
+
+    seen = []
+
+    async def handler(request):
+        model = request.url.path.split("/models/")[1].split(":")[0]
+        seen.append(model)
+        if len(seen) == 1:
+            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+
+    client = gemini.GeminiClient("test-key")
+    client._http = httpx.AsyncClient(base_url="https://example.test", transport=httpx.MockTransport(handler))
+    gemini.interactive.set(True)
+    assert await client.generate("hi") == "OK"
+    assert seen[0] != seen[1] and client.chat_model == seen[1]
+    # The working fallback is tried first next time.
+    assert await client.generate("again") == "OK" and seen[2] == seen[1]
     gemini.interactive.set(False)

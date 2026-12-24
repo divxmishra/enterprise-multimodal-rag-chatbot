@@ -7,7 +7,7 @@ from backend.database import engine
 
 router = APIRouter(prefix="/api/health", tags=["Health"])
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 
 @router.get("")
@@ -45,6 +45,8 @@ async def services_health():
         if _storage_check["at"] is None or time.monotonic() - _storage_check["at"] > 300:
             _storage_check.update(at=time.monotonic(), ok=await storage.check())
         storage_status = {"configured": True, "backend": storage.name, "reachable": _storage_check["ok"]}
+        if not _storage_check["ok"] and getattr(storage, "last_error", None):
+            storage_status["error"] = storage.last_error
     except StorageNotConfigured:
         storage_status = {"configured": False, "backend": None, "reachable": False}
     ai = get_ai() is not None

@@ -74,6 +74,7 @@ class S3Storage:
         from botocore.config import Config
 
         self.bucket = settings.S3_BUCKET
+        self.last_error: str | None = None
         self._client = boto3.client(
             "s3",
             endpoint_url=settings.S3_ENDPOINT_URL or None,
@@ -119,9 +120,13 @@ class S3Storage:
         try:
             # ListObjects works with keys restricted to one bucket (HeadBucket may not).
             await run_in_threadpool(self._client.list_objects_v2, Bucket=self.bucket, MaxKeys=1)
+            self.last_error = None
             return True
         except Exception as exc:
-            logger.warning("Storage check failed: %s", type(exc).__name__)
+            # Only the error class and S3 error code: never the message (may echo request details).
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code") if hasattr(exc, "response") else None
+            self.last_error = f"{type(exc).__name__}{f' ({code})' if code else ''}"
+            logger.warning("Storage check failed: %s", self.last_error)
             return False
 
 
