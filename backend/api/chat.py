@@ -31,7 +31,7 @@ from backend.schemas.chat import (
 from backend.services import guardrails
 from backend.services.audit_service import record_event
 from backend.services.authorization import Perm, readable_documents_condition
-from backend.services.gemini import AIError, get_ai
+from backend.services.gemini import AIError, get_ai, interactive
 from backend.services.hybrid_search import hybrid_search
 from backend.services.rag_pipeline import RagAnswer, answer_question
 from backend.services.sensitive_detector import mask
@@ -112,6 +112,7 @@ async def _run_rag(db: AsyncSession, request: Request, user: User, question: str
                      details={"reason": "prompt_injection", "length": len(question)})
         return RagAnswer("blocked", BLOCKED)
     ai = get_ai()
+    interactive.set(True)
     if ai is None:
         return RagAnswer("failed", "The AI service is not configured yet. An administrator needs to set the Gemini API key.",
                          meta={"error": "not_configured"})
@@ -255,6 +256,7 @@ async def search(
         query = guardrails.clean_question(q)
     except guardrails.GuardrailViolation as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    interactive.set(True)
     hits, info = await hybrid_search(db, current_user, query, get_ai(), limit=limit)
     return SearchResponse(
         query=query,

@@ -6,6 +6,7 @@ to upload real confidential data.
 """
 import asyncio
 import base64
+import contextvars
 import logging
 import math
 from typing import Protocol
@@ -17,6 +18,12 @@ from backend.config import settings
 logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+# True while serving a user request (chat, search): calls fail fast instead of waiting minutes on
+# retries, so the HTTP request finishes well before Render's proxy gives up.
+interactive = contextvars.ContextVar("gemini_interactive", default=False)
+INTERACTIVE_TIMEOUT = 45.0
+BACKGROUND_TIMEOUT = 180.0
 
 
 class AIError(Exception):
@@ -57,35 +64,45 @@ def normalize(vector: list[float]) -> list[float]:
 class GeminiClient:
     def __init__(self, api_key: str) -> None:
         self._key = api_key
+        self.last_error: str | None = None
         self.chat_model = settings.GEMINI_CHAT_MODEL
         self.embedding_model = f"{settings.GEMINI_EMBEDDING_MODEL}@{settings.EMBEDDING_DIMENSIONS}"
         self._http = httpx.AsyncClient(
             base_url=settings.GEMINI_API_BASE,
-            timeout=httpx.Timeout(180.0, connect=15.0),
+            timeout=httpx.Timeout(BACKGROUND_TIMEOUT, connect=15.0),
             headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
         )
 
     async def _post(self, path: str, body: dict) -> dict:
-        delay = 2.0
-        for attempt in range(4):
+        fast = interactive.get()
+        attempts = 2 if fast else 4
+        timeout = httpx.Timeout(INTERACTIVE_TIMEOUT if fast else BACKGROUND_TIMEOUT, connect=10.0)
+        delay = 1.0 if fast else 2.0
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
             try:
-                resp = await self._http.post(path, json=body)
+                resp = await self._http.post(path, json=body, timeout=timeout)
             except httpx.HTTPError as exc:
-                if attempt == 3:
-                    raise AIError(f"Could not reach Gemini ({type(exc).__name__})", retryable=True) from exc
+                self.last_error = f"Could not reach Gemini ({type(exc).__name__})"
+                if last:
+                    raise AIError(self.last_error, retryable=True) from exc
                 await asyncio.sleep(delay)
                 delay *= 2
                 continue
             if resp.status_code == 200:
+                self.last_error = None
                 return resp.json()
-            if resp.status_code in RETRYABLE_STATUS and attempt < 3:
-                retry_after = resp.headers.get("retry-after")
-                await asyncio.sleep(min(float(retry_after), 30.0) if retry_after and retry_after.isdigit() else delay)
+            message = _error_message(resp)
+            self.last_error = f"Gemini error {resp.status_code}: {message}"
+            retry_after = resp.headers.get("retry-after")
+            wait = float(retry_after) if retry_after and retry_after.isdigit() else delay
+            # Inside a user request, do not sit out a long quota wait.
+            if resp.status_code in RETRYABLE_STATUS and not last and not (fast and wait > 5):
+                await asyncio.sleep(min(wait, 30.0))
                 delay *= 2
                 continue
-            message = _error_message(resp)
             logger.warning("Gemini %s returned %s: %s", path.split(":")[-1], resp.status_code, message)
-            raise AIError(f"Gemini error {resp.status_code}: {message}", retryable=resp.status_code in RETRYABLE_STATUS)
+            raise AIError(self.last_error, retryable=resp.status_code in RETRYABLE_STATUS)
         raise AIError("Gemini did not respond", retryable=True)
 
     async def generate(

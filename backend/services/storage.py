@@ -117,7 +117,8 @@ class S3Storage:
 
     async def check(self) -> bool:
         try:
-            await run_in_threadpool(self._client.head_bucket, Bucket=self.bucket)
+            # ListObjects works with keys restricted to one bucket (HeadBucket may not).
+            await run_in_threadpool(self._client.list_objects_v2, Bucket=self.bucket, MaxKeys=1)
             return True
         except Exception as exc:
             logger.warning("Storage check failed: %s", type(exc).__name__)

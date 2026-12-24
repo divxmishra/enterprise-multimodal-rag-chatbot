@@ -7,7 +7,7 @@ from backend.database import engine
 
 router = APIRouter(prefix="/api/health", tags=["Health"])
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 @router.get("")
@@ -52,3 +52,35 @@ async def services_health():
         "storage": storage_status,
         "gemini": {"configured": ai, "chat_model": settings.GEMINI_CHAT_MODEL if ai else None},
     }
+
+
+_ai_check: dict = {"at": None, "result": None}
+
+
+@router.get("/ai")
+async def ai_health():
+    """Make one tiny Gemini call (cached 10 minutes) and report the outcome. Never returns the key."""
+    import time
+
+    from backend.services.gemini import AIError, get_ai, interactive
+
+    ai = get_ai()
+    if ai is None:
+        return {"configured": False}
+    if _ai_check["at"] is None or time.monotonic() - _ai_check["at"] > 600:
+        interactive.set(True)
+        started = time.monotonic()
+        try:
+            await ai.generate("Reply with the single word OK.", temperature=0.0, max_tokens=256)
+            result = {"generate": "ok"}
+        except AIError as exc:
+            result = {"generate": "error", "error": str(exc)[:300]}
+        try:
+            await ai.embed(["health check"], "RETRIEVAL_QUERY")
+            result["embed"] = "ok"
+        except AIError as exc:
+            result["embed"] = "error"
+            result["embed_error"] = str(exc)[:300]
+        result["seconds"] = round(time.monotonic() - started, 1)
+        _ai_check.update(at=time.monotonic(), result=result)
+    return {"configured": True, "chat_model": settings.GEMINI_CHAT_MODEL, **_ai_check["result"]}
